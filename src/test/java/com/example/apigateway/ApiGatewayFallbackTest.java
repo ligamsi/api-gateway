@@ -47,6 +47,6 @@ class ApiGatewayFallbackTest {
                 .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
                 .expectBody()
                 .jsonPath("$.error")
-                .isEqualTo("user-service is temporarily unavailable");
+                .isEqualTo("User service is temporarily unavailable");
     }
 }

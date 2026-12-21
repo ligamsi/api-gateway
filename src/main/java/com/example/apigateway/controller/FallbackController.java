@@ -11,11 +11,11 @@ import java.util.Map;
 @RequestMapping("/fallback")
 public class FallbackController {
 
-    @RequestMapping("/user-service")
+    @RequestMapping("/users")
     public ResponseEntity<Map<String, String>> userServiceFallback() {
         return ResponseEntity
                 .status(HttpStatus.SERVICE_UNAVAILABLE)
-                .body(Map.of("error", "user-service is temporarily unavailable"));
+                .body(Map.of("error", "User service is temporarily unavailable"));
     }
 
     @RequestMapping("/notification-service")
