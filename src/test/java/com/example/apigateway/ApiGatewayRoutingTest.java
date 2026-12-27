@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -45,13 +46,14 @@ class ApiGatewayRoutingTest {
         registry.add("spring.cloud.gateway.server.webflux.routes[0].filters[1].args.name",
                 () -> "userServiceCircuitBreaker");
         registry.add("spring.cloud.gateway.server.webflux.routes[0].filters[1].args.fallbackUri",
-                () -> "forward:/fallback/user-service");
+                () -> "forward:/fallback/users");
     }
 
     private static HttpServer createUserServiceStub() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
             server.createContext("/api/users", exchange -> {
+                String path = exchange.getRequestURI().getPath();
                 boolean isPost = "POST".equals(exchange.getRequestMethod());
                 int status = isPost ? 201 : 200;
                 String json = isPost
@@ -61,6 +63,24 @@ class ApiGatewayRoutingTest {
                         : """
                           {"_embedded":{"userResponseList":[]},"_links":{"self":{"href":"http://localhost/api/users"}}}
                           """;
+
+                if (path.endsWith("/400")) {
+                    status = 400;
+                    json = """
+                            {"error":"Name cannot be empty"}
+                            """;
+                } else if (path.endsWith("/404")) {
+                    status = 404;
+                    json = """
+                            {"error":"User not found"}
+                            """;
+                } else if (path.endsWith("/409")) {
+                    status = 409;
+                    json = """
+                            {"error":"Email is already in use"}
+                            """;
+                }
+
                 byte[] response = json.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.getResponseHeaders().add(
@@ -126,6 +146,56 @@ class ApiGatewayRoutingTest {
                 .expectStatus().isOk()
                 .expectHeader()
                 .valueEquals("X-Observed-Host", "localhost:" + gatewayPort);
+    }
+
+    @Test
+    void shouldPassThroughBadRequest() {
+        webTestClient()
+                .get()
+                .uri("/api/users/400")
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.error")
+                .isEqualTo("Name cannot be empty");
+    }
+
+    @Test
+    void shouldPassThroughNotFound() {
+        webTestClient()
+                .get()
+                .uri("/api/users/404")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.error")
+                .isEqualTo("User not found");
+    }
+
+    @Test
+    void shouldPassThroughConflict() {
+        webTestClient()
+                .get()
+                .uri("/api/users/409")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody()
+                .jsonPath("$.error")
+                .isEqualTo("Email is already in use");
+    }
+
+    @Test
+    void shouldNotOpenCircuitBreakerAfterClientErrors() {
+        WebTestClient client = webTestClient();
+
+        client.get().uri("/api/users/400").exchange().expectStatus().isBadRequest();
+        client.get().uri("/api/users/404").exchange().expectStatus().isNotFound();
+        client.get().uri("/api/users/409").exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+
+        client.get()
+                .uri("/api/users")
+                .exchange()
+                .expectStatus().isOk();
     }
 
     @Test

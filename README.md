@@ -2,6 +2,20 @@
 
 Единая точка входа для REST API микросервисов. Сервис маршрутизирует запросы через Spring Cloud Gateway, находит адреса микросервисов через Eureka и защищает вызовы с помощью Circuit Breaker (Resilience4j).
 
+## Архитектура
+
+```text
+Клиент
+  │
+  ▼
+API Gateway :8082
+  ├── /api/users/** ──────────► lb://user-service :8080
+  └── /api/notifications/** ──► lb://notification-service :8081
+
+API Gateway получает настройки из Config Server :8888
+и находит экземпляры сервисов через Eureka :8761
+```
+
 ## Возможности
 
 - Маршрутизация запросов к `user-service` по пути `/api/users/**`.
@@ -36,11 +50,18 @@
 
 Порт Gateway и маршруты задаются во внешней конфигурации `config-server/config-repo/api-gateway.yml`.
 
+## Маршруты
+
+| Маршрут | Целевой сервис | Circuit Breaker | Fallback |
+|---|---|---|---|
+| `/api/users/**` | `lb://user-service` | `userServiceCircuitBreaker` | `/fallback/users` |
+| `/api/notifications/**` | `lb://notification-service` | `notificationServiceCircuitBreaker` | `/fallback/notification-service` |
+
 ## Circuit Breaker
 
 Для каждого маршрута настроен фильтр `CircuitBreaker`:
 
-- `user-service` - `userServiceCircuitBreaker`, fallback `/fallback/user-service`;
+- `user-service` - `userServiceCircuitBreaker`, fallback `/fallback/users`;
 - `notification-service` - `notificationServiceCircuitBreaker`, fallback `/fallback/notification-service`.
 
 Параметры Resilience4j заданы в `Resilience4jConfiguration`:
@@ -55,9 +76,11 @@
 
 ```json
 {
-  "error": "user-service is temporarily unavailable"
+  "error": "User service is temporarily unavailable"
 }
 ```
+
+Обычные HTTP-ответы `400`, `404` и `409` от `user-service` передаются клиенту без изменений и не заменяются на `503`.
 
 ## Запуск
 
@@ -128,8 +151,10 @@ curl.exe -X DELETE http://localhost:8082/api/users/1
 Тесты проверяют:
 
 - маршрутизацию `GET` и `POST` запросов через Gateway с использованием Service Discovery;
+- сохранение заголовка `Host` для HATEOAS-ссылок;
+- прохождение ответов `400`, `404` и `409` без замены на `503`;
 - отсутствие ложных ответов `503` при успешной обработке запросов;
-- возврат fallback-ответа `503` при недоступности `user-service`.
+- возврат fallback-ответа `503` с JSON `{"error":"User service is temporarily unavailable"}` при недоступности `user-service`.
 
 ## Структура проекта
 
